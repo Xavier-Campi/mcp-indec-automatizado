@@ -7,18 +7,38 @@ import uvicorn
 app = FastAPI()
 INDEC_API_URL = "https://apis.datos.gob.ar/series/api/series"
 
+# Esto le dice a Claude que NO necesitamos contraseñas ni inicios de sesión comerciales
+@app.get("/.well-known/mcp.json")
+async def mcp_config():
+    return JSONResponse(content={
+        "mcpId": "indec-ipc-conector",
+        "authentication": {"type": "none"}
+    })
+
 @app.get("/sse")
 async def sse_endpoint():
-    # Endpoint requerido por Claude para iniciar el protocolo MCP
     return JSONResponse(content={"status": "connected", "protocol": "mcp"})
 
 @app.post("/messages")
 async def handle_mcp_message(request: Request):
     body = await request.json()
     
-    # Si Claude pregunta qué herramientas tiene este conector
+    # Responder a las preguntas de inicialización de Claude
+    if body.get("method") == "initialize":
+        return JSONResponse(content={
+            "jsonrpc": "2.0",
+            "id": body.get("id"),
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "serverInfo": {"name": "indec-mcp", "version": "1.0.0"}
+            }
+        })
+
     if body.get("method") == "tools/list":
         return JSONResponse(content={
+            "jsonrpc": "2.0",
+            "id": body.get("id"),
             "result": {
                 "tools": [{
                     "name": "obtener_ipc_mensual",
@@ -28,11 +48,10 @@ async def handle_mcp_message(request: Request):
             }
         })
     
-    # Si Claude ejecuta la herramienta para buscar el dato
     if body.get("method") == "tools/call" and body.get("params", {}).get("name") == "obtener_ipc_mensual":
         params = {
             "ids": "148.3_INIVELG_CARS_M_0_0_13", 
-            "limit": 1, # Solo nos interesa el último mes publicado
+            "limit": 1,
             "sort": "desc"
         }
         try:
@@ -50,6 +69,8 @@ async def handle_mcp_message(request: Request):
             texto_retorno = f"Error al conectar con la API de Series de Tiempo: {str(e)}"
             
         return JSONResponse(content={
+            "jsonrpc": "2.0",
+            "id": body.get("id"),
             "result": {
                 "content": [{"type": "text", "text": texto_retorno}]
             }
